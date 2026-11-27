@@ -198,7 +198,7 @@ fun LoginScreen(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "Access your trips, deliveries and dispatches.",
+                    text = "Access your account.",
                     color = Color.White.copy(alpha = 0.72f),
                     fontSize = 13.sp,
                     textAlign = TextAlign.Center,
@@ -242,19 +242,12 @@ fun LoginScreen(
         // ---------------------------------------------------------
         // FORM SECTION
         // ---------------------------------------------------------
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(KilivanaWhite)
-                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 32.dp)
-        ) {
-            LoginRoleSwitcher(
-                isInspectorSelected = false,
-                onDriverSelected = {},
-                onInspectorSelected = onInspectorLoginClick,
-                enabled = !uiState.isLoading
-            )
-
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(KilivanaWhite)
+                    .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 32.dp)
+            ) {
             Spacer(modifier = Modifier.height(24.dp))
 
             Text(
@@ -267,7 +260,7 @@ fun LoginScreen(
             Spacer(modifier = Modifier.height(4.dp))
 
             Text(
-                text = "Use your assigned driver account.",
+                text = "Use your assigned account.",
                 color = KilivanaTextMuted,
                 fontSize = 13.sp
             )

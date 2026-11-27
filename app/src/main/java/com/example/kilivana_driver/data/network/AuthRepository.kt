@@ -20,9 +20,8 @@ const val DRIVER_ROLE = "DRIVER"
 /** The backend `role` value for an inspector account. Confirm it against your API. */
 const val INSPECTOR_ROLE = "INSPECTOR"
 
-/** The backend `role` value the signed-in account must carry to use this app. */
-private fun AuthUser.isAllowedRole(allowedRole: String): Boolean =
-    role.equals(allowedRole, ignoreCase = true)
+private fun AuthUser.isAllowedRole(allowedRoles: Set<String>): Boolean =
+    allowedRoles.any { role.equals(it, ignoreCase = true) }
 
 /**
  * Signs an account in and reads back the signed-in user. `allowedRole` limits
@@ -36,6 +35,7 @@ class AuthRepository(
     private val api: AuthApi = ApiClient.create(),
     private val preferences: SessionPreferences? = null,
     private val allowedRole: String = DRIVER_ROLE,
+    private val allowedRoles: Set<String> = setOf(allowedRole),
     private val restoreAllowedRoles: Set<String> = setOf(allowedRole)
 ) {
     private val errorJson = Json { ignoreUnknownKeys = true }
@@ -68,7 +68,7 @@ class AuthRepository(
             return@withContext false
         }
 
-        if (!restoreAllowedRoles.any(restored.user::isAllowedRole)) {
+        if (!restoreAllowedRoles.any { restored.user.role.equals(it, ignoreCase = true) }) {
             SessionStore.clear()
             prefs.clear()
             _restoreComplete.value = true
@@ -86,7 +86,7 @@ class AuthRepository(
 
             when (check) {
                 is SessionCheck.Valid -> {
-                    if (restoreAllowedRoles.any(check.user::isAllowedRole)) {
+                    if (restoreAllowedRoles.any { check.user.role.equals(it, ignoreCase = true) }) {
                         SessionStore.save(check.user, SessionStore.accessToken.value, SessionStore.refreshToken.value)
                         preferences.save(check.user, SessionStore.accessToken.value.orEmpty(), SessionStore.refreshToken.value.orEmpty())
                     } else {
@@ -128,7 +128,7 @@ class AuthRepository(
                     // still enforces roles; this just stops the wrong app from
                     // opening for accounts that don't carry [allowedRole].
                     response.success != false && data != null && data.accessToken.isNotBlank() &&
-                        !data.user.isAllowedRole(allowedRole) -> Result.failure(
+                        !data.user.isAllowedRole(allowedRoles) -> Result.failure(
                         Exception("This account is not an inspector.")
                     )
 
