@@ -59,7 +59,8 @@ data class DeliveryJob(
     val cancellationReason: String? = null,
     val createdAt: String = "",
     val updatedAt: String = "",
-    val tripId: String? = null
+    val tripId: String? = null,
+    val shipmentId: Long? = null
 ) {
     /**
      * Maps the backend job to the UI/domain [Job] model.
@@ -97,7 +98,8 @@ data class DeliveryJob(
         isNew = false,
         updatedAt = updatedAt,
         tripId = tripId,
-        backendStatus = status
+        backendStatus = status,
+        shipmentId = shipmentId
     )
 
     /** Maps known backend states; unrecognized or absent states remain non-actionable. */

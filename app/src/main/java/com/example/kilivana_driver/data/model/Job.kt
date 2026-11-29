@@ -57,7 +57,9 @@ data class Job(
     /** Backend trip identifier returned after the driver accepts this job. */
     val tripId: String? = null,
     /** Raw lifecycle status from the backend, retained to restore the active trip stage. */
-    val backendStatus: String? = null
+    val backendStatus: String? = null,
+    /** Backend shipment identifier used by the finance/OTP flow, when present. */
+    val shipmentId: Long? = null
 ) {
     val distanceLabel: String
         get() = if (distanceKm > 0.0) {
