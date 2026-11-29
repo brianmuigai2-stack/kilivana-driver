@@ -11,6 +11,7 @@ import com.example.kilivana_driver.data.model.TrackingConfig
 import com.example.kilivana_driver.data.model.TripStage
 import com.example.kilivana_driver.data.network.JobsRepository
 import com.example.kilivana_driver.data.network.LocationRepository
+import com.example.kilivana_driver.data.network.ShipmentRepository
 import com.example.kilivana_driver.data.network.TripRepository
 import com.example.kilivana_driver.ui.screens.map.GeoPoint
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +39,7 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
     private val locationRepository = LocationRepository()
     private val tripRepository = TripRepository(locationRepository = locationRepository)
     private val jobsRepository = JobsRepository()
+    private val shipmentRepository = ShipmentRepository()
     private val trackingConfig = TrackingConfig.DEFAULT
 
     // ---- Inputs from the screen ----
@@ -218,13 +220,23 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
             _job = job.copy(backendStatus = preparedJob.getOrThrow().status)
-            val result = jobsRepository.verifyOtp(jobId, otp.trim())
+            val shipmentId = job.shipmentId
+            val result = if (shipmentId != null) {
+                // New finance flow: request OTP to buyer, then confirm delivery.
+                shipmentRepository.requestOtp(shipmentId).fold(
+                    onSuccess = { shipmentRepository.confirmDelivery(shipmentId, otp.trim()) },
+                    onFailure = { Result.failure(it) }
+                )
+            } else {
+                jobsRepository.verifyOtp(jobId, otp.trim())
+            }
             _isVerifyingOtp.value = false
             result.fold(
-                onSuccess = { updatedJob ->
+                onSuccess = { updated ->
                     tripRepository.restoreSavedStatus(
-                        updatedJob.status,
-                        updatedJob.tripId ?: tripRepository.activeTripId.value
+                        (updated as? com.example.kilivana_driver.data.model.DeliveryJob)?.status
+                            ?: job.backendStatus,
+                        job.tripId ?: tripRepository.activeTripId.value
                     )
                     otpVerifiedJobId = job.id
                     _otpVerified.value = true

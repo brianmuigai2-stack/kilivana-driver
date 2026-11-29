@@ -46,6 +46,7 @@ class LoginViewModel(application: Application) : AndroidViewModel(application) {
 
     private val authRepository = AuthRepository(
         preferences = SessionPreferences(getApplication()),
+        allowedRoles = setOf(DRIVER_ROLE, INSPECTOR_ROLE),
         restoreAllowedRoles = setOf(DRIVER_ROLE, INSPECTOR_ROLE)
     )
 
