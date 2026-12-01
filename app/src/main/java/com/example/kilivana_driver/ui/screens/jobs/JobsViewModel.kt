@@ -4,11 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.kilivana_driver.data.model.Job
 import com.example.kilivana_driver.data.model.JobStatus
-import com.example.kilivana_driver.data.model.JobsErrorType
-import com.example.kilivana_driver.data.network.DRIVER_ROLE
+import com.example.kilivana_driver.data.model.Shipment
 import com.example.kilivana_driver.data.network.JobsRepository
 import com.example.kilivana_driver.data.network.LocationRepository
 import com.example.kilivana_driver.data.network.SessionStore
+import com.example.kilivana_driver.data.network.ShipmentRepository
 import com.example.kilivana_driver.data.network.TripRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -43,6 +43,7 @@ data class JobsUiState(
  */
 class JobsViewModel(
     private val jobsRepository: JobsRepository = JobsRepository(),
+    private val shipmentRepository: ShipmentRepository = ShipmentRepository(),
     private val tripRepository: TripRepository = TripRepository(
         locationRepository = LocationRepository()
     )
@@ -110,39 +111,15 @@ class JobsViewModel(
                 return@launch
             }
 
-            // Load every page before replacing the list, so older deliveries remain available in history.
-            var page = 0
-            val allJobs = mutableListOf<com.example.kilivana_driver.data.model.DeliveryJob>()
-            var result = jobsRepository.getJobs(page = page)
-            while (result.isSuccess) {
-                val pageJobs = result.getOrNull().orEmpty()
-                allJobs += pageJobs
-                if (pageJobs.size < 20) break
-                page++
-                result = jobsRepository.getJobs(page = page)
-            }
-            if (result.isSuccess) {
-                result = Result.success(allJobs.distinctBy { it.id })
-            }
-            if (result.isSuccess && result.getOrNull().isNullOrEmpty()) {
-                val driverJobsResult = jobsRepository.getJobsByDriver(driverId)
-                if (driverJobsResult.isSuccess && !driverJobsResult.getOrNull().isNullOrEmpty()) {
-                    result = driverJobsResult
-                }
-            }
-
+            val shipmentsResult = shipmentRepository.getMyShipments(driverId)
             val signedInDriver = SessionStore.currentUser.value
                 ?.takeIf { it.role.equals(DRIVER_ROLE, ignoreCase = true) }
             if (signedInDriver == null || signedInDriver.id != driverId) {
                 return@launch
             }
 
-            if (result.isSuccess) {
-                val jobs = result.getOrNull().orEmpty()
-                    // Admin assignment is required before a driver can accept or reject a job.
-                    .filterNot { it.status.equals("pending_assignment", ignoreCase = true) ||
-                        it.status.equals("unassigned", ignoreCase = true) }
-                    .map { it.toDomain() }
+            if (shipmentsResult.isSuccess) {
+                val jobs = shipmentsResult.getOrNull().orEmpty().map { it.toJob() }
                 _uiState.update {
                     it.copy(
                         isLoading = false,
@@ -155,13 +132,11 @@ class JobsViewModel(
                     tripRepository.checkForActiveTrip()
                 }
             } else {
-                val exception = result.exceptionOrNull()
-                val errorType = (exception as? JobsRepository.JobsException)?.errorType
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = exception?.message,
-                        errorType = errorType
+                        errorMessage = shipmentsResult.exceptionOrNull()?.message,
+                        errorType = null
                     )
                 }
             }
@@ -176,7 +151,8 @@ class JobsViewModel(
      * data instead of a stale list entry.
      */
     suspend fun getJob(id: Long): Result<Job> = runCatching {
-        jobsRepository.getJob(id).getOrThrow().toDomain()
+        val driverId = SessionStore.userId ?: 0L
+        shipmentRepository.getShipment(id, driverId).getOrThrow().toJob()
     }
 
     fun onStatusSelected(status: JobStatus) {
@@ -185,33 +161,25 @@ class JobsViewModel(
 
     fun acceptJob(jobId: String) {
         if (_uiState.value.jobs.none { it.id == jobId }) return
-        val numericId = jobId.toLongOrNull() ?: run {
-            _uiState.update { it.copy(errorMessage = "This job has an invalid ID.") }
+        val shipmentId = jobId.toLongOrNull() ?: run {
+            _uiState.update { it.copy(errorMessage = "This shipment has an invalid ID.") }
+            return
+        }
+        val driverId = SessionStore.userId ?: run {
+            _uiState.update { it.copy(errorMessage = "Not signed in.") }
             return
         }
         viewModelScope.launch {
-            val result = tripRepository.acceptJob(numericId)
+            val result = shipmentRepository.acceptShipment(shipmentId, driverId)
             result.fold(
-                onSuccess = { trip ->
-                    if (trip.tripId.isBlank()) {
-                        _uiState.update {
-                            it.copy(errorMessage = "The backend accepted the job but did not return a trip ID.")
-                        }
-                    } else {
-                        _uiState.update { state ->
-                            state.copy(
-                                jobs = state.jobs.map {
-                                    if (it.id == jobId) {
-                                        it.copy(
-                                            status = JobStatus.ACCEPTED,
-                                            isNew = false,
-                                            tripId = trip.tripId
-                                        )
-                                    } else it
-                                },
-                                selectedStatus = JobStatus.ACCEPTED
-                            )
-                        }
+                onSuccess = { shipment ->
+                    _uiState.update { state ->
+                        state.copy(
+                            jobs = state.jobs.map {
+                                if (it.id == jobId) it.copy(status = JobStatus.ACCEPTED, isNew = false) else it
+                            },
+                            selectedStatus = JobStatus.ACCEPTED
+                        )
                     }
                 },
                 onFailure = { error ->
