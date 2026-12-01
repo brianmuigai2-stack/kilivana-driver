@@ -223,8 +223,8 @@ class TripViewModel(application: Application) : AndroidViewModel(application) {
             val shipmentId = job.shipmentId
             val result = if (shipmentId != null) {
                 // New finance flow: request OTP to buyer, then confirm delivery.
-                shipmentRepository.requestOtp(shipmentId).fold(
-                    onSuccess = { shipmentRepository.confirmDelivery(shipmentId, otp.trim()) },
+                shipmentRepository.requestOtp(shipmentId, 0L).fold(
+                    onSuccess = { shipmentRepository.confirmDelivery(shipmentId, 0L, otp.trim()) },
                     onFailure = { Result.failure(it) }
                 )
             } else {
