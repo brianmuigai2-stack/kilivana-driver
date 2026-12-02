@@ -92,7 +92,72 @@ class TripRepository(
         }
     }
 
-    /** Records pickup on the backend before the UI changes to the buyer leg. */
+    /** Advances to EN_ROUTE_TO_PICKUP (first pickup step). */
+    suspend fun advanceToEnRouteToPickup(tripId: String): Result<TripStatus> =
+        withContext(ioDispatcher) {
+            val result = request { api.updateStatus(tripId, "EN_ROUTE_TO_PICKUP") }
+            val status = result.getOrNull()?.let { response ->
+                response.copy(tripId = response.tripId.ifBlank { tripId })
+            } ?: return@withContext result
+            _backendStatus.value = status
+            _tripStage.value = tripStageForStatus(status.status)
+            Result.success(status)
+        }
+
+    /** Advances to ARRIVED_AT_PICKUP (second pickup step). */
+    suspend fun advanceToArrivedAtPickup(tripId: String): Result<TripStatus> =
+        withContext(ioDispatcher) {
+            val result = request { api.updateStatus(tripId, "ARRIVED_AT_PICKUP") }
+            val status = result.getOrNull()?.let { response ->
+                response.copy(tripId = response.tripId.ifBlank { tripId })
+            } ?: return@withContext result
+            _backendStatus.value = status
+            _tripStage.value = tripStageForStatus(status.status)
+            Result.success(status)
+        }
+
+    /** Advances to PICKED_UP (final pickup step). */
+    suspend fun advanceToPickedUp(tripId: String): Result<TripStatus> =
+        withContext(ioDispatcher) {
+            val result = request { api.updateStatus(tripId, "PICKED_UP") }
+            val status = result.getOrNull()?.let { response ->
+                response.copy(tripId = response.tripId.ifBlank { tripId })
+            } ?: return@withContext result
+            _backendStatus.value = status
+            _tripStage.value = tripStageForStatus(status.status)
+            Result.success(status)
+        }
+
+    /** Advances to IN_TRANSIT (start transit to buyer after pickup). */
+    suspend fun advanceToInTransit(tripId: String): Result<TripStatus> =
+        withContext(ioDispatcher) {
+            val result = request { api.updateStatus(tripId, "IN_TRANSIT") }
+            val status = result.getOrNull()?.let { response ->
+                response.copy(tripId = response.tripId.ifBlank { tripId })
+            } ?: return@withContext result
+            _backendStatus.value = status
+            _tripStage.value = tripStageForStatus(status.status)
+            Result.success(status)
+        }
+
+    /** Confirms pickup through the required intermediate states: EN_ROUTE_TO_PICKUP → ARRIVED_AT_PICKUP → PICKED_UP. */
+    suspend fun advancePickupSteps(tripId: String): Result<TripStatus> = withContext(ioDispatcher) {
+        val statuses = listOf("EN_ROUTE_TO_PICKUP", "ARRIVED_AT_PICKUP", "PICKED_UP")
+        var lastResult: Result<TripStatus> = Result.failure(IllegalStateException("No status attempted"))
+
+        for (status in statuses) {
+            val result = request { api.updateStatus(tripId, status) }
+            if (result.isFailure) return@withContext result
+            val tripStatus = result.getOrThrow()
+            _backendStatus.value = tripStatus.copy(tripId = tripStatus.tripId.ifBlank { tripId })
+            _tripStage.value = tripStageForStatus(tripStatus.status)
+            lastResult = Result.success(tripStatus)
+        }
+
+        lastResult
+    }
+
+    /** Confirms pickup on the backend before the UI changes to the buyer leg. */
     suspend fun confirmPickup(tripId: String): Result<TripStatus> = withContext(ioDispatcher) {
         val result = request { api.updateStatus(tripId, "picked_up") }
         val status = result.getOrNull()?.let { response ->
@@ -111,6 +176,7 @@ class TripRepository(
     }
 
     suspend fun fileProof(
+        jobId: Long,
         tripId: String,
         proof: ProofOfDelivery,
         otp: String? = null
@@ -121,7 +187,7 @@ class TripRepository(
                 IllegalArgumentException("Upload the delivery photo before submitting proof.")
             )
         }
-        val proofResult = request { api.fileProof(tripId, otp, proof) }
+        val proofResult = request { api.fileProof(jobId, otp, proof) }
         if (proofResult.isFailure) return@withContext proofResult
 
         val tripResult = request { api.getTrip(tripId) }
@@ -206,12 +272,10 @@ class TripRepository(
         }
     }
 
-    /** Verifies the buyer's delivery handover code for this trip. */
-    suspend fun verifyOtp(tripId: String, otp: String): Result<TripStatus> = withContext(ioDispatcher) {
-        val result = request { api.verifyOtp(tripId, otp) }
-        val status = result.getOrNull()?.let { response ->
-            response.copy(tripId = response.tripId.ifBlank { tripId })
-        } ?: return@withContext result
+    /** Verifies the buyer's delivery handover code for this job. */
+    suspend fun verifyOtp(jobId: Long, otp: String): Result<TripStatus> = withContext(ioDispatcher) {
+        val result = request { api.verifyOtp(jobId, otp) }
+        val status = result.getOrNull() ?: return@withContext result
         _backendStatus.value = status
         tripStageForStatus(status.status)?.let { _tripStage.value = it }
         Result.success(status)
@@ -398,11 +462,10 @@ class TripRepository(
 
         /** Maps normalized backend lifecycle states to the driver's route stage. */
         fun tripStageForStatus(status: String): TripStage? = when (status.trim().lowercase()) {
-            "assigned", "accepted", "heading_to_pickup", "en_route_to_pickup" ->
-                TripStage.HEADING_TO_PICKUP
-            "arrived_at_destination", "picked_up", "pickup_confirmed", "shipment", "in_shipment", "shipped",
+            "assigned", "accepted", "heading_to_pickup", "en_route_to_pickup",
+            "arrived_at_pickup", "picked_up", "active" -> TripStage.HEADING_TO_PICKUP
             "in_transit", "in-transit", "transit", "in_progress", "en_route_to_buyer",
-            "en_route_to_dropoff" -> TripStage.IN_TRANSIT
+            "en_route_to_dropoff", "arrived_at_destination" -> TripStage.IN_TRANSIT
             "otp_verified", "delivered", "completed" -> TripStage.DELIVERED
             "cancelled", "canceled", "rejected" -> TripStage.CANCELLED
             else -> null
