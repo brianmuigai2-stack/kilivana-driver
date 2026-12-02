@@ -9,7 +9,8 @@ data class ProofOfDelivery(
     val recipientName: String? = null,
     val signatureUrl: String? = null,
     val photoUrl: String? = null,
-    val deliveredAt: String? = null
+    val deliveredAt: String? = null,
+    val deliveryStatus: String? = null
 )
 
 @Serializable

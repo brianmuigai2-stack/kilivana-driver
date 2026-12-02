@@ -60,6 +60,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import com.example.kilivana_driver.data.model.Job
+import com.example.kilivana_driver.data.model.TripStage
 import com.example.kilivana_driver.data.routing.RouteRepository
 import com.example.kilivana_driver.ui.components.KilivanaButton
 import com.example.kilivana_driver.ui.screens.map.CarMarker
@@ -98,6 +99,13 @@ import kotlinx.coroutines.withContext
 
 private enum class UiTripStage { HEADING_TO_PICKUP, IN_TRANSIT, DELIVERED }
 
+private enum class TripStepIndex {
+    HEADING_TO_PICKUP, ARRIVED_AT_PICKUP, PICKED_UP, IN_TRANSIT, DELIVERED
+}
+
+private fun isStepDone(current: TripStepIndex, step: TripStepIndex): Boolean =
+    current.ordinal > step.ordinal
+
 private const val FARMER_GREEN = 0xFF2E7D32.toInt()
 private const val BUYER_RED = 0xFFE53935.toInt()
 private const val ROUTE_LINE = 0xFF1F6B2E.toInt()
@@ -123,6 +131,7 @@ fun JobRouteScreen(
 
     // Collect state from ViewModel
     val tripStage by tripViewModel.tripStage.collectAsStateWithLifecycle()
+    val backendStatus by tripViewModel.backendStatusString.collectAsStateWithLifecycle()
     val isBusy by tripViewModel.isBusy.collectAsStateWithLifecycle()
     val lastError by tripViewModel.lastError.collectAsStateWithLifecycle()
     val routePoints by tripViewModel.routePoints.collectAsStateWithLifecycle()
@@ -134,6 +143,7 @@ fun JobRouteScreen(
     val isVerifyingOtp by tripViewModel.isVerifyingOtp.collectAsStateWithLifecycle()
     val otpError by tripViewModel.otpError.collectAsStateWithLifecycle()
     val otpVerified by tripViewModel.otpVerified.collectAsStateWithLifecycle()
+
     var evidencePhotoUri by remember(job.id) { mutableStateOf<Uri?>(null) }
     val pickEvidencePhoto = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -171,7 +181,7 @@ fun JobRouteScreen(
     // Fixed points
     val pickupPoint = remember(job.id) { GeoPoint(job.pickupLat, job.pickupLon) }
     val dropoffPoint = remember(job.id) { GeoPoint(job.dropoffLat, job.dropoffLon) }
-    val targetPoint = when (uiStage.value) {
+    val targetPoint = tripViewModel.targetGeoPoint ?: when (uiStage.value) {
         UiTripStage.HEADING_TO_PICKUP -> pickupPoint
         UiTripStage.IN_TRANSIT -> dropoffPoint
         UiTripStage.DELIVERED -> dropoffPoint
@@ -268,6 +278,7 @@ fun JobRouteScreen(
         }
     }
 
+    // Draw pickup and dropoff points
     LaunchedEffect(routeMapAnnotations, pickupPoint, dropoffPoint) {
         routeMapAnnotations?.drawPoints(
             pickupPoint = pickupPoint,
@@ -293,11 +304,7 @@ fun JobRouteScreen(
 
     LaunchedEffect(location, uiStage.value) {
         val fix = location ?: return@LaunchedEffect
-        val target = when (uiStage.value) {
-            UiTripStage.HEADING_TO_PICKUP -> pickupPoint
-            UiTripStage.IN_TRANSIT -> dropoffPoint
-            UiTripStage.DELIVERED -> dropoffPoint
-        }
+        val target = targetPoint
 
         if (isCameraFollowing) {
             mapView.getMapboxMap().setCamera(
@@ -498,55 +505,113 @@ fun JobRouteScreen(
             )
             Spacer(modifier = Modifier.height(16.dp))
 
+            // Granular 5-step progress: Heading to Pickup -> Arrived at Pickup -> Picked Up -> In Transit -> Delivered
+            val stepLabel = backendStatus?.trim()?.lowercase() ?: ""
+            val stepCurrent = when {
+                stepLabel == "en_route_to_pickup" -> TripStepIndex.HEADING_TO_PICKUP
+                stepLabel == "arrived_at_pickup" -> TripStepIndex.ARRIVED_AT_PICKUP
+                stepLabel == "picked_up" -> TripStepIndex.PICKED_UP
+                stepLabel == "in_transit" || stepLabel == "arrived_at_destination" -> TripStepIndex.IN_TRANSIT
+                stepLabel == "delivered" || stepLabel == "completed" || stepLabel == "otp_verified" -> TripStepIndex.DELIVERED
+                else -> TripStepIndex.HEADING_TO_PICKUP
+            }
+
             Row(modifier = Modifier.fillMaxWidth()) {
                 TripStep(
-                    label = "Picked Up",
-                    done = uiStage.value != UiTripStage.HEADING_TO_PICKUP,
-                    current = false,
+                    label = "Heading to\nPickup",
+                    done = isStepDone(stepCurrent, TripStepIndex.HEADING_TO_PICKUP),
+                    current = stepCurrent == TripStepIndex.HEADING_TO_PICKUP,
+                    modifier = Modifier.weight(1f)
+                )
+                TripStep(
+                    label = "Arrived at\nPickup",
+                    done = isStepDone(stepCurrent, TripStepIndex.ARRIVED_AT_PICKUP),
+                    current = stepCurrent == TripStepIndex.ARRIVED_AT_PICKUP,
+                    modifier = Modifier.weight(1f)
+                )
+                TripStep(
+                    label = "Picked\nUp",
+                    done = isStepDone(stepCurrent, TripStepIndex.PICKED_UP),
+                    current = stepCurrent == TripStepIndex.PICKED_UP,
                     modifier = Modifier.weight(1f)
                 )
                 TripStep(
                     label = "In Transit",
-                    done = uiStage.value == UiTripStage.DELIVERED,
-                    current = uiStage.value == UiTripStage.IN_TRANSIT,
+                    done = isStepDone(stepCurrent, TripStepIndex.IN_TRANSIT),
+                    current = stepCurrent == TripStepIndex.IN_TRANSIT,
                     modifier = Modifier.weight(1f)
                 )
                 TripStep(
                     label = "Delivered",
                     done = false,
-                    current = uiStage.value == UiTripStage.DELIVERED,
+                    current = stepCurrent == TripStepIndex.DELIVERED,
                     modifier = Modifier.weight(1f)
                 )
             }
+            Spacer(modifier = Modifier.height(16.dp))
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
-            when (uiStage.value) {
-                UiTripStage.HEADING_TO_PICKUP -> KilivanaButton(
-                    text = "Mark as Picked Up",
-                    onClick = {
-                        tripViewModel.markPickedUp()
-                    },
-                    enabled = !isBusy
-                )
-                UiTripStage.IN_TRANSIT -> KilivanaButton(
-                    text = if (otpVerified) "Upload Delivery Evidence" else "Confirm Delivery (OTP)",
-                    onClick = {
-                        if (otpVerified) {
-                            showProofDialog = true
-                        } else {
-                            showOtpDialog = true
-                        }
-                    },
-                    enabled = !isBusy && !isSubmittingProof
-                )
-                UiTripStage.DELIVERED -> if (otpVerified && !proofFiled) {
-                    KilivanaButton(
-                        text = "Upload Delivery Evidence",
-                        onClick = { showProofDialog = true },
-                        enabled = !isSubmittingProof
-                    )
+            // Action button: always shows one step-ahead action based on current trip stage
+            val isBusyOrSubmitting = isBusy || isSubmittingProof
+
+            val buttonConfig: Pair<String, () -> Unit>? = when (tripStage) {
+                TripStage.HEADING_TO_PICKUP -> {
+                    val statusLabel = backendStatus?.trim()?.lowercase() ?: ""
+                    if (statusLabel == "arrived_at_pickup") {
+                        "Confirm Picked Up" to { tripViewModel.advanceToPickedUpStep() }
+                    } else if (statusLabel == "en_route_to_pickup") {
+                        "Mark Arrived at Pickup" to { tripViewModel.advanceToArrivedAtPickup() }
+                    } else if (statusLabel == "picked_up") {
+                        "Start Transit" to { tripViewModel.advanceToInTransitStep() }
+                    } else {
+                        "Mark En Route to Pickup" to { tripViewModel.advanceToEnRouteToPickup() }
+                    }
                 }
+                TripStage.IN_TRANSIT -> {
+                    if (otpVerified) "Upload Delivery Evidence" to { showProofDialog = true }
+                    else "Confirm Delivery (OTP)" to { showOtpDialog = true }
+                }
+                TripStage.DELIVERED -> {
+                    if (otpVerified && !proofFiled) "Upload Delivery Evidence" to { showProofDialog = true }
+                    else null
+                }
+                TripStage.CANCELLED -> null
+                null -> {
+                    val statusLabel = backendStatus?.trim()?.lowercase() ?: ""
+                    if (
+                        statusLabel == "accepted" ||
+                        statusLabel == "assigned" ||
+                        statusLabel == "heading_to_pickup" ||
+                        statusLabel == "active" ||
+                        statusLabel.isEmpty()
+                    ) {
+                        "Mark En Route to Pickup" to { tripViewModel.advanceToEnRouteToPickup() }
+                    } else if (statusLabel == "en_route_to_pickup") {
+                        "Mark Arrived at Pickup" to { tripViewModel.advanceToArrivedAtPickup() }
+                    } else if (statusLabel == "arrived_at_pickup") {
+                        "Confirm Picked Up" to { tripViewModel.advanceToPickedUpStep() }
+                    } else if (statusLabel == "picked_up") {
+                        "Start Transit" to { tripViewModel.advanceToInTransitStep() }
+                    } else if (
+                        statusLabel == "in_transit" ||
+                        statusLabel == "arrived_at_destination"
+                    ) {
+                        if (otpVerified) "Upload Delivery Evidence" to { showProofDialog = true }
+                        else "Confirm Delivery (OTP)" to { showOtpDialog = true }
+                    } else {
+                        null
+                    }
+                }
+            }
+
+            if (buttonConfig != null) {
+                val (buttonText, buttonAction) = buttonConfig
+                KilivanaButton(
+                    text = buttonText,
+                    onClick = buttonAction,
+                    enabled = !isBusyOrSubmitting
+                )
             }
         }
     }
@@ -633,7 +698,6 @@ private class RouteMapAnnotations(
                 .withTextHaloColor(android.graphics.Color.WHITE)
                 .withTextHaloWidth(1.5)
         )
-
     }
 
     /** Replaces route lines with preview and active paths that each contain at least two points. */

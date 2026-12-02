@@ -47,15 +47,15 @@ interface TripApi {
         @Body body: TripLocationRequest
     ): ApiResponse<ReportLocationResponseData>
 
-    @POST("api/v1/trips/{tripId}/otp/verify")
+    @POST("api/v1/logistics/jobs/{id}/otp/verify")
     suspend fun verifyOtp(
-        @Path("tripId") tripId: String,
+        @Path("id") jobId: Long,
         @Query("otp") otp: String
     ): ApiResponse<TripStatus>
 
-    @POST("api/v1/trips/{tripId}/proof")
+    @POST("api/v1/logistics/jobs/{jobId}/proof-of-delivery")
     suspend fun fileProof(
-        @Path("tripId") tripId: String,
+        @Path("jobId") jobId: Long,
         @Query("otp") otp: String?,
         @Body body: ProofOfDelivery
     ): ApiResponse<ProofOfDelivery>
